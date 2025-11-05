@@ -1,42 +1,82 @@
+# 导入系统模块，用于操作 Python 解释器的运行环境
 import sys
-
-sys.path.append("../")
-
+# 将上级目录加入 Python 模块搜索路径，以便导入项目中的自定义模块
+sys.path.append("/home/pilotscope/PilotScopeCore")
+# 导入单元测试框架
 import unittest
-
+# 从项目模块中导入用于安全退出 PilotScope 的函数
 from pilotscope.Common.Util import pilotscope_exit
+# 导入配置类：PilotConfig 是通用配置基类，PostgreSQLConfig 是针对 PostgreSQL 数据库的配置
 from pilotscope.PilotConfig import PilotConfig, PostgreSQLConfig
+# 从示例工具模块中导入加载测试 SQL 的函数
 from algorithm_examples.utils import load_test_sql
+# 导入 MSCN 算法的预设调度器构建函数
 from algorithm_examples.Mscn.MscnPresetScheduler import get_mscn_preset_scheduler
+# 导入获取时间统计图像保存路径的函数
 from algorithm_examples.ExampleConfig import get_time_statistic_img_path
+# 导入绘图工具类，用于绘制柱状图等
 from pilotscope.Common.Drawer import Drawer
+# 导入时间统计工具类，用于记录算法各阶段耗时
 from pilotscope.Common.TimeStatistic import TimeStatistic
 
-
+# 定义一个单元测试类，用于测试 MSCN（多集合卷积网络）算法
 class MscnTest(unittest.TestCase):
+
+    # setUp 方法在每个测试方法执行前自动调用，用于初始化测试环境
     def setUp(self):
+        # 创建 PostgreSQL 配置对象
         self.config: PilotConfig = PostgreSQLConfig()
+        # 设置要连接的数据库名称为 "stats_tiny"
         self.config.db = "stats_tiny"
-        self.config.sql_execution_timeout = 300000
-        self.config.once_request_timeout = 300000
+        # 设置单条 SQL 执行的最大超时时间（单位：毫秒）
+        self.config.sql_execution_timeout = 300000  # 5 分钟
+        # 设置单次请求（如训练或推理）的最大超时时间（单位：毫秒）
+        self.config.once_request_timeout = 300000  # 5 分钟
+        # 指定当前测试的算法名称为 "mscn"
         self.algo = "mscn"
 
+    # 测试 MSCN 算法的核心逻辑
     def test_mscn(self):
         try:
-            scheduler = get_mscn_preset_scheduler(self.config, enable_collection=True, enable_training=True)
-            print("start to test sql")
+            # 获取 MSCN 的预设调度器，启用数据收集和模型训练功能
+            scheduler = get_mscn_preset_scheduler(
+                self.config,
+                enable_collection=True,   # 启用运行时数据收集（如查询计划、真实执行时间等）
+                enable_training=True      # 启用模型训练
+            )
+            print("开始测试 SQL 查询...")
+
+            # 从指定数据库加载测试用的 SQL 列表
             sqls = load_test_sql(self.config.db)
+
+            # 遍历每一条 SQL 进行执行和性能统计,这里的变量 sql 是一个string类型的语句
             for i, sql in enumerate(sqls):
+                # 每处理 10 条 SQL 打印一次进度信息
                 if i % 10 == 0:
-                    print("current is the {}-th sql, and total is {}".format(i, len(sqls)))
+                    print("当前处理第 {} 条 SQL，总共 {} 条".format(i, len(sqls)))
+
+                # 开始记录 MSCN 算法处理当前 SQL 的耗时
                 TimeStatistic.start('Mscn')
+                # 使用调度器执行当前 SQL（可能包括预测、优化、执行等步骤）
                 scheduler.execute(sql)
+                # 结束记录耗时
                 TimeStatistic.end('Mscn')
+
+            # 获取所有记录的累计耗时数据（字典：阶段名 -> 总耗时）
             name_2_value = TimeStatistic.get_sum_data()
-            Drawer.draw_bar(name_2_value, get_time_statistic_img_path(self.algo, self.config.db), is_rotation=False)
+
+            # 将耗时数据绘制成柱状图，并保存到指定路径
+            Drawer.draw_bar(
+                name_2_value,
+                get_time_statistic_img_path(self.algo, self.config.db),  # 图像保存路径
+                is_rotation=False  # 是否旋转 x 轴标签（此处不旋转）
+            )
+
         finally:
+            # 无论测试是否成功，都确保 PilotScope 正常退出（释放资源、关闭连接等）
             pilotscope_exit()
 
 
+# 如果该脚本被直接运行，则启动单元测试
 if __name__ == '__main__':
     unittest.main()
