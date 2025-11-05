@@ -143,7 +143,7 @@ class MscnModel():
                 loss_total += loss.item()
                 loss.backward()
                 optimizer.step()
-            print("Epoch {}, loss: {}".format(epoch, loss_total / len(train_data_loader)))
+            print("Epoch {}, loss: {}.消息来自于MscnModel.fit".format(epoch, loss_total / len(train_data_loader)))
         print("training time:", time.time() - start_time, "batch size:", batch_size)
         
     def predict(self, queries):

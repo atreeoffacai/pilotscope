@@ -166,19 +166,41 @@ class PilotDataInteractor:
 
     def pull_subquery_card(self, enable_parameterized_subquery=False):
         """
-        Require PilotScope to collect all cardinality information of each sub-plan queries when execute a SQL query.
+        Require PilotScope to collect all cardinality information of each sub-plan query 
+        when executing a SQL query.
 
-        :param enable_parameterized_subquery: A flag indicating whether to enable parameterized subquery.
+        当执行一个 SQL 查询时，要求 PilotScope 收集所有子计划（sub-plan）中每个子查询的基数信息（cardinality）。
+        该函数的主要功能是：注册一个“子查询基数采集锚点（SUBQUERY_CARD_PULL_ANCHOR）”，
+        并根据数据库类型配置额外行为（例如 PostgreSQL 支持参数化子查询，Spark 需提前分析表统计信息）。
+
+        参数:
+            enable_parameterized_subquery (bool): 
+                是否启用参数化子查询收集模式。
+                对 PostgreSQL 有效，允许在基数采集时为子查询添加参数占位符以提升通用性。
         """
 
-        anchor: SubQueryCardPullHandler = AnchorHandlerFactory.get_anchor_handler(self.config,
-                                                                                  AnchorEnum.SUBQUERY_CARD_PULL_ANCHOR)
+        # 1️⃣ 通过 AnchorHandlerFactory 获取一个“子查询基数采集”锚点（anchor handler）。
+        #    Anchor 是 PilotScope 的一个机制，用于在 SQL 执行生命周期中插入特定的监控或拦截逻辑。
+        anchor: SubQueryCardPullHandler = AnchorHandlerFactory.get_anchor_handler(
+            self.config, AnchorEnum.SUBQUERY_CARD_PULL_ANCHOR
+        )
+
+        # 2️⃣ 将该锚点注册进 PilotDataInteractor 的 handler 管理字典中，
+        #    以便在执行 SQL 时自动触发相应的采集逻辑。
         self._anchor_to_handlers[AnchorEnum.SUBQUERY_CARD_PULL_ANCHOR] = anchor
+
+        # 3️⃣ 针对不同数据库类型的特殊处理：
+        #     👉 如果是 PostgreSQL，则根据参数决定是否启用“参数化子查询”模式。
         if self.config.db_type == DatabaseEnum.POSTGRESQL:
             anchor.enable_parameterized_subquery = enable_parameterized_subquery
+
+        # 4️⃣ 如果是 Spark，并且尚未分析过表统计信息（spark_analyzed=False），
+        #     则调用 db_controller.analyze_all_table_stats() 对所有表进行统计信息收集，
+        #     以确保后续子查询基数估计的准确性。
         if self.config.db_type == DatabaseEnum.SPARK and not self.spark_analyzed:
             self.db_controller.analyze_all_table_stats()
             self.spark_analyzed = True
+
 
     def _pull_rewrite_sql(self):
         """
@@ -281,57 +303,93 @@ class PilotDataInteractor:
 
     def execute(self, sql, is_reset=True) -> Optional[PilotTransData]:
         """
-        Execute this SQL and finish all registered push-and-pull operators before.
-
-        :param sql: a sql statement to be executed
-        :param is_reset: If it is true, all `push`/`pull` will be removed after execution
-        :return: If no exceptions, it returns a `PilotTransData` representing extended result; otherwise, it returns None.
+        执行传入的 SQL 语句，并在执行前完成所有已注册的“推送（push）”和“拉取（pull）”操作。
+        
+        :param sql: 要执行的 SQL 语句（字符串）
+        :param is_reset: 若为 True，则在执行完成后清除所有已注册的 push/pull 操作（重置状态）
+        :return: 
+            - 如果执行成功且无异常，返回一个包含扩展结果信息的 `PilotTransData` 对象；
+            - 如果发生超时等可恢复异常，返回 None；
+            - 其他异常将直接抛出。
         """
         try:
+            # 检查是否存在互斥的锚点（anchor）被同时注册，防止逻辑冲突
             self._check_anchor_mutual_exclusion()
+            
+            # 保存原始 SQL，用于后续记录和返回
             origin_sql = sql
+            
+            # 判断是否需要从数据库接收 Pilot 扩展数据（例如性能指标、中间状态等）
             enable_receive_pilot_data = self._is_need_to_receive_data(self._anchor_to_handlers)
 
-            # create pilot comment
-            comment_creator = PilotCommentCreator(enable_receive_pilot_data=enable_receive_pilot_data,
-                                                  extra_comment = self._get_extra_comment_from_anchor(self._anchor_to_handlers))
+            # 创建 Pilot 注释生成器：用于在 SQL 中嵌入控制指令（如开启监控、传递参数等）
+            comment_creator = PilotCommentCreator(
+                enable_receive_pilot_data=enable_receive_pilot_data,
+                extra_comment=self._get_extra_comment_from_anchor(self._anchor_to_handlers)
+            )
+            
+            # 添加事务级额外信息（如会话 ID、时间戳等）到注释中
             comment_creator.add_params(self._data_fetcher.get_extra_infos_for_trans())
+            
+            # 设置是否允许数据库在执行完后自动终止连接：
+            # 如果注册了 RECORD_PULL_ANCHOR（需要拉取记录），则不允许自动终止（设为 False）
             comment_creator.enable_terminate(
-                False if AnchorEnum.RECORD_PULL_ANCHOR in self._anchor_to_handlers else True)
+                False if AnchorEnum.RECORD_PULL_ANCHOR in self._anchor_to_handlers else True
+            )
+            
+            # 添加各锚点（anchor）所需的参数作为注释内容
             comment_creator.add_anchor_params(self._get_anchor_params_as_comment())
+            
+            # 将原始 SQL 包装上 Pilot 控制注释，生成最终要发送给数据库的 SQL
             comment_sql = comment_creator.create_comment_sql(sql)
 
-            # execution sqls. Sometimes, data do not need to be got from inner
+            # 判断是否真的需要执行带注释的 SQL（某些 anchor 可能只需监听，不需实际执行）
             is_execute_comment_sql = self._is_execute_comment_sql(self._anchor_to_handlers)
 
+            # 执行 SQL（可能带注释，也可能不执行），返回查询结果 records 和外部记录的执行时间
             records, execution_time_from_outer = self._execute_sqls(comment_sql, is_execute_comment_sql)
 
-            # wait to fetch data
+            # 如果需要从数据库接收 Pilot 扩展数据（如执行计划、统计信息等）
             if self._is_need_to_receive_data(self._anchor_to_handlers):
+                # 阻塞等待数据库返回 Pilot 数据
                 receive_data = self._data_fetcher.block_for_data_from_db()
+                # 将接收到的原始数据解析为 PilotTransData 实例
                 data: PilotTransData = PilotTransData._parse_2_instance(receive_data, origin_sql)
-                # fetch data from outer
             else:
+                # 否则创建一个空的 PilotTransData 对象
                 data = PilotTransData()
+
+            # 如果 SQL 查询返回了记录（如 SELECT 结果）
             if records is not None:
                 if self.config.db_type == DatabaseEnum.POSTGRESQL:
+                    # PostgreSQL 返回的结果首行为列名，其余为数据行
                     data.records = pandas.DataFrame.from_records(records[1:], columns=records[0])
                 else:
+                    # 其他数据库（如 Spark）直接使用原始记录
                     data.records = records
+
+            # 将原始 SQL 保存到返回对象中
             data.sql = origin_sql
+
+            # 从外部（如缓存、日志等）补充额外数据到 data 对象
             self._fetch_data_from_outer(origin_sql, data)
 
+            # 如果是 Spark 数据库，将外部获取的执行时间写入结果
             if self.config.db_type == DatabaseEnum.SPARK:
                 self._add_execution_time(data, execution_time_from_outer)
 
+            # 返回封装好的结果对象
             return data
 
         except (DBStatementTimeoutException, InteractorReceiveTimeoutException) as e:
+            # 捕获数据库语句超时或接收数据超时等可容忍异常，打印错误并返回 None
             print(e)
             return None
         except Exception as e:
+            # 其他未预期异常直接抛出（不静默处理）
             raise e
         finally:
+            # 无论是否成功，若 is_reset 为 True，则重置当前执行器状态（清空已注册的 anchor 等）
             if is_reset:
                 self.reset()
 

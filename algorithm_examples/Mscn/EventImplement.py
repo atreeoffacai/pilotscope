@@ -27,7 +27,7 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
         self.num_epoch = num_epoch
 
     def iterative_data_collection(self, db_controller: BaseDBController, train_data_manager: DataManager):
-        print("start to collect data for MSCN algorithms")
+        print("start to collect data for MSCN algorithms.消息来自于MscnPretrainingModelEvent.iterative_data_collection")
         self.sqls = load_training_sql(self.config.db)
         if self.num_collection > 0:
             train_sqls = self.sqls[:self.num_collection]
@@ -37,15 +37,20 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
         for i, sql in enumerate(train_sqls):
             # print per 10
             if i % 10 == 0:
-                print("current is the {}-th sql, total is {}. (print per 10)".format(i, len(train_sqls)))
+                print("current is the {}-th sql, total is {}. (print per 10).消息来自于MscnPretrainingModelEvent.iterative_data_collection".format(i, len(train_sqls)))
+            # 设置执行状态，这里是收集基数信息
             self.pilot_data_interactor.pull_subquery_card()
+            # 执行sql，并获得首行结果，如果是select count(*)，则首行结果即为基数
             data: PilotTransData = self.pilot_data_interactor.execute(sql)
+            # 上面sql执行的同时还收集了子查询，下面执行了这些子查询，获得实际的执行信息
+            # ！但是，这个每个子查询都具备 估计的基数
             for sub_sql in data.subquery_2_card.keys():
                 self.pilot_data_interactor.pull_record()
                 data: PilotTransData = self.pilot_data_interactor.execute(sub_sql)
-            if (not data.records is None):
-                column_2_value = {"query": sub_sql, "card": int(data.records.values[0][0])}
-            column_2_value_list.append(column_2_value)
+                # 下面代码我手动缩进了一下，因为我觉得原代码的缩进有问题
+                if (not data.records is None):
+                    column_2_value = {"query": sub_sql, "card": int(data.records.values[0][0])}
+                column_2_value_list.append(column_2_value)
         return column_2_value_list, True
 
     def custom_model_training(self, bind_pilot_model, db_controller: BaseDBController,
@@ -56,7 +61,7 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
             schema = load_schema(self.pilot_data_interactor.db_controller)
             model = MscnModel()
             model.fit(tokens, labels + 1, schema)
-        else:
+        else: # 正常情况下，程序会跳转到这里
             data: DataFrame = data_manager.read_all(self.data_saving_table)
             if self.num_training > 0:
                 data = data[:self.num_training]
