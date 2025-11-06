@@ -1,6 +1,7 @@
 from pandas import DataFrame
 
 from algorithm_examples.Mscn.source.mscn_model import MscnModel
+from algorithm_examples.Mscn.source.mscn_model import CLASS_VALUES
 from algorithm_examples.Mscn.source.mscn_utils import load_tokens, parse_queries, load_schema
 from algorithm_examples.utils import load_training_sql
 from pilotscope.DBController.BaseDBController import BaseDBController
@@ -26,7 +27,12 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
         self.num_training = num_training
         self.num_epoch = num_epoch
 
+    # 该函数返回的数据会被保存到 self.data_saving_table 指定的表中，如果这个表不存在就会重新构建，
+    # 构建的表的列名和返回的数据的列名一致
     def iterative_data_collection(self, db_controller: BaseDBController, train_data_manager: DataManager):
+        '''该函数返回的数据会被保存到 self.data_saving_table 指定的表中，如果这个表不存在就会重新构建，
+        构建的表的列名和返回的数据的列名一致。
+        '''
         print("start to collect data for MSCN algorithms")
         self.sqls = load_training_sql(self.config.db)
         if self.num_collection > 0:
@@ -35,17 +41,26 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
             train_sqls = self.sqls
         column_2_value_list = []
         for i, sql in enumerate(train_sqls):
+            if i > 10 :
+                break
             # print per 10
             if i % 10 == 0:
                 print("current is the {}-th sql, total is {}. (print per 10)".format(i, len(train_sqls)))
             self.pilot_data_interactor.pull_subquery_card()
-            data: PilotTransData = self.pilot_data_interactor.execute(sql)
-            for sub_sql in data.subquery_2_card.keys():
+            main_data: PilotTransData = self.pilot_data_interactor.execute(sql)
+            for sub_sql in main_data.subquery_2_card.keys():
+                estCard = main_data.subquery_2_card[sub_sql]
                 self.pilot_data_interactor.pull_record()
                 data: PilotTransData = self.pilot_data_interactor.execute(sub_sql)
-            if (not data.records is None):
-                column_2_value = {"query": sub_sql, "card": int(data.records.values[0][0])}
-            column_2_value_list.append(column_2_value)
+                if (not data.records is None):
+                    trueCard = int(data.records.values[0][0])
+                    distances = [abs(v * estCard - trueCard) for v in CLASS_VALUES]
+                    best_idx = distances.index(min(distances))
+                    scale_factor = CLASS_VALUES[best_idx]
+                    class_label = best_idx  # 这就是你要的 label
+                    # sf : scale factor
+                    column_2_value = {"query": sub_sql, "card" : trueCard, "estCard" : estCard, "mscn_sf": scale_factor, "sf_label": class_label}
+                column_2_value_list.append(column_2_value)
         return column_2_value_list, True
 
     def custom_model_training(self, bind_pilot_model, db_controller: BaseDBController,
@@ -57,13 +72,12 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
             model = MscnModel()
             model.fit(tokens, labels + 1, schema)
         else:
-            data: DataFrame = data_manager.read_all(self.data_saving_table)
+            data: DataFrame = data_manager.read_all(self.data_saving_table) # 从关系表data_saving_table里读取之前收集的数据
             if self.num_training > 0:
                 data = data[:self.num_training]
-            print(f"Train mscn on {data.shape[0]} sql-card pairs")
-            tables, joins, predicates = parse_queries(data["query"].values)
+            print(f"Train mscn on {data.shape[0]} sql-scale_factor pairs")
+            tables, joins, predicates = parse_queries(data["query"].values) # 获取某一列数据
             schema = load_schema(self.pilot_data_interactor.db_controller)
             model = MscnModel()
-            # Mscn can only handler card that is larger than 0, so we add 1 to all cards. In prediction we minus it by 1.
-            model.fit((tables, joins, predicates), data["card"].values + 1, schema, num_epochs = self.num_epoch)
+            model.fit((tables, joins, predicates), data["sf_label"].values, schema, num_epochs = self.num_epoch)
         return model

@@ -46,28 +46,29 @@ class SetConv(nn.Module):
     def forward(self, samples, predicates, joins, sample_mask, predicate_mask, join_mask):
         hid_sample = F.relu(self.sample_mlp1(samples))
         hid_sample = F.relu(self.sample_mlp2(hid_sample))
-        hid_sample = hid_sample * sample_mask
-        hid_sample = torch.sum(hid_sample, dim=1)
-        sample_norm = sample_mask.sum(1, keepdim=True).clamp(min=1)
-        hid_sample = hid_sample / sample_norm.squeeze()
+        hid_sample = hid_sample * sample_mask  # Mask
+        hid_sample = torch.sum(hid_sample, dim=1, keepdim=False)
+        sample_norm = sample_mask.sum(1, keepdim=False)
+        hid_sample = hid_sample / sample_norm  # Calculate average only over non-masked parts
 
         hid_predicate = F.relu(self.predicate_mlp1(predicates))
         hid_predicate = F.relu(self.predicate_mlp2(hid_predicate))
         hid_predicate = hid_predicate * predicate_mask
-        hid_predicate = torch.sum(hid_predicate, dim=1)
-        predicate_norm = predicate_mask.sum(1, keepdim=True).clamp(min=1)
-        hid_predicate = hid_predicate / predicate_norm.squeeze()
+        hid_predicate = torch.sum(hid_predicate, dim=1, keepdim=False)
+        predicate_norm = predicate_mask.sum(1, keepdim=False)
+        hid_predicate = hid_predicate / predicate_norm
 
         hid_join = F.relu(self.join_mlp1(joins))
         hid_join = F.relu(self.join_mlp2(hid_join))
         hid_join = hid_join * join_mask
-        hid_join = torch.sum(hid_join, dim=1)
-        join_norm = join_mask.sum(1, keepdim=True).clamp(min=1)
-        hid_join = hid_join / join_norm.squeeze()
+        hid_join = torch.sum(hid_join, dim=1, keepdim=False)
+        join_norm = join_mask.sum(1, keepdim=False)
+        hid_join = hid_join / join_norm
 
         hid = torch.cat((hid_sample, hid_predicate, hid_join), 1)
         hid = F.relu(self.out_mlp1(hid))
-        out = self.out_mlp2(hid)  # logits, shape [B, 9]
+        out = self.out_mlp2(hid)
+        # PyTorch 的 CrossEntropyLoss 内部会自动做 log_softmax，所以输入应该是原始 logits。
         return out
 
 # 检测是否可用 GPU
@@ -146,7 +147,7 @@ class MscnModel:
         self._net = SetConv(*self._input_feature_dim, num_classes=NUM_CLASSES)
         self._net = self._net.float()
         optimizer = torch.optim.Adam(self._net.parameters(), lr=0.001)
-        criterion = nn.CrossEntropyLoss()
+        criterion = nn.CrossEntropyLoss() # 适用于单标签多分类
 
         if CUDA:
             self._net.cuda()
@@ -162,7 +163,7 @@ class MscnModel:
                 
                 if CUDA:
                     samples, predicates, joins = samples.cuda(), predicates.cuda(), joins.cuda()
-                    targets = targets.cuda()
+                    targets = targets.long().cuda()
                     sample_masks, predicate_masks, join_masks = sample_masks.cuda(), predicate_masks.cuda(), join_masks.cuda()
 
                 optimizer.zero_grad()
@@ -239,7 +240,7 @@ class MscnModel:
                 # 并将结果从 GPU 移回 CPU，转换为 NumPy 数组
                 preds = torch.argmax(logits, dim=1).cpu().numpy()
                 
-                # 将当前 batch 的预测结果添加到总列表中
+                # 将当前 batch 的预测结果，即lable，添加到总列表中
                 pred_indices.extend(preds)
 
         # 将类别索引映射为实际的预定义代价值（如 0.0001, 0.01, 1000 等）
