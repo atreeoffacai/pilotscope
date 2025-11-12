@@ -198,7 +198,7 @@ class PretrainingModelEvent(Event, ABC):
         if self.enable_collection:
             while not is_terminate:
                 column_2_value_list, is_terminate = self.iterative_data_collection(db_controller, data_manager)
-                table = self.data_saving_table
+                table = self.data_saving_table # 这个table是用来保存我们之前收集的数据的，下面我们要把我们的数据存在 table 中
                 data_manager.save_data_batch(table, column_2_value_list)
 
     def _model_training(self, db_controller: BaseDBController, train_data_manager: DataManager):
@@ -217,15 +217,15 @@ class PretrainingModelEvent(Event, ABC):
     @abstractmethod
     def iterative_data_collection(self, db_controller: BaseDBController, train_data_manager: DataManager):
         """
-        This user should implement this function to define the iterative process of custom data collection.
-        Each iteration should return a list where each item is a dict indicating each column's name and value.
-        All column names should be the same as the columns of `self.data_saving_table`.
-        PilotScope will save these data into the specified table `self.data_saving_table` automatically.
-        In addition, this function should return a bool value to indicate whether the iteration should be terminated.
+        用户应实现此方法，以定义自定义数据收集的迭代过程。
+        每次迭代应返回一个列表，其中每个元素是一个字典，表示每一列的列名及其对应的值。
+        所有列名必须与 `self.data_saving_table` 表的列名一致。
+        PilotScope 会自动将这些数据保存到指定的表 `self.data_saving_table` 中。
+        此外，该方法还需返回一个布尔值，用于指示是否应终止当前的迭代过程。
 
-        :param db_controller: The object that controls the database connection.
-        :param train_data_manager: The object that manages the training data.
-        :return two values: A list where each item is a dict indicate each column's value and a bool value indicate whether the iteration should be terminated.
+        :param db_controller: 用于控制数据库连接的对象。
+        :param train_data_manager: 用于管理训练数据的对象。
+        :return: 返回两个值：一个列表（每个元素为字典，表示各列的值）和一个布尔值（指示是否终止迭代）。
         """
         pass
 

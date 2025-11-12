@@ -76,7 +76,7 @@ class DataManager:
         """
         if len(column_2_value) > 0:
             column_2_value = self._convert_data_type(column_2_value)
-            self._create_table_if_absence(table_name, column_2_value)
+            self._create_table_if_absence(table_name, column_2_value) 
             self.db_controller.insert(table_name, column_2_value)
 
     def save_data_batch(self, table_name, column_2_value_list):
@@ -86,8 +86,8 @@ class DataManager:
         :param table_name: The name of the table to be saved.
         :param column_2_value_list: A list of dictionaries, where each dictionary represents one row of data, e.g., [{'id': 1, 'name': 'John Doe'}, {'id': 2, 'name': 'Jane Doe'}]
         """
-        for i, column_2_value in enumerate(column_2_value_list):
-            self.save_data(table_name, column_2_value)
+        for i, column_2_value in enumerate(column_2_value_list): # 相当于遍历每一行
+            self.save_data(table_name, column_2_value) # 保存该行
 
     def remove_table_and_tracker(self, table_name):
         """

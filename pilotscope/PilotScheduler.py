@@ -58,7 +58,7 @@ class PilotScheduler:
         # replace value based on user's method
 
         for replace_handle in self.user_tasks:
-            replace_handle._update_injected_data(sql)
+            replace_handle._update_injected_data(sql) # 其实就是填充 subquery_2_card, this cards comes from user's model
 
         result = data_interactor.execute(sql, is_reset=False)
 

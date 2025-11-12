@@ -67,33 +67,61 @@ class PostgreSQLController(BaseDBController):
 
     def execute(self, sql, fetch=False, fetch_column_name=False):
         """
-        Execute a SQL query.
+        执行一条 SQL 查询。
 
-        :param sql: the SQL query to execute
-        :param fetch: it indicates whether to fetch the result of the query
-        :param fetch_column_name: it indicates whether to fetch the column names of the result.
-        :return: the result of the query if fetch is True, otherwise None
+        :param sql: 要执行的 SQL 语句（字符串或 SQLAlchemy 表达式）
+        :param fetch: 是否获取查询结果。若为 True，则返回查询结果；否则不返回（用于 INSERT/UPDATE 等无返回的操作）
+        :param fetch_column_name: 是否在结果中包含列名。若为 True 且 fetch=True，
+                                  则返回的结果第一行会是列名组成的元组
+        :return: 如果 fetch=True，返回查询结果（列表形式）；
+                 若同时 fetch_column_name=True，则结果首行为列名；
+                 否则返回 None
         """
-        row = None
+        row = None  # 初始化返回结果为 None
         try:
+            # 如果数据库连接已断开，则重新连接
             self._connect_if_loss()
+            # 获取当前数据库连接
             conn = self._get_connection()
+            # get_pid_sql = "SELECT pg_backend_pid();"
+            # result = conn.execute(text(get_pid_sql) if isinstance(get_pid_sql, str) else get_pid_sql)
+            # row = result.all()
+            # if len(row) > 0:
+            #     print("current pg_backend_pid,{}the query has not execute yet".format(row[0]))
+
+            # 执行 SQL：如果 sql 是字符串，用 text() 包装以兼容 SQLAlchemy；
+            # 否则直接执行（可能是已构造好的 SQLAlchemy 表达式）
             result = conn.execute(text(sql) if isinstance(sql, str) else sql)
+            
+            # 如果需要获取结果
             if fetch:
-                row = result.all()
+                row = result.all()  # 获取所有行数据，返回列表 of Row 对象
+                # 如果还需要获取列名
                 if fetch_column_name:
+                    # 将列名作为第一个元素插入结果列表（转换为元组）
+                    # 最终格式：[ (col1, col2, ...), (val1, val2, ...), ... ]
                     row = [tuple(result.keys()), *row]
+                    
         except OperationalError as e:
+            # 处理数据库操作异常
             if "canceling statement due to statement timeout" in str(e):
+                # 如果是语句超时，抛出自定义的超时异常
                 raise DBStatementTimeoutException(str(e))
             else:
+                # 其他操作异常直接向上抛出
                 raise e
+                
         except Exception as e:
+            # 处理其他通用异常
             if "Can not find the corresponding sub-plan query in push anchor" in str(e):
+                # PilotScope 内部逻辑错误，抛出自定义内部异常
                 raise PilotScopeInternalError(str(e))
             if "PilotScopePullEnd" not in str(e):
+                # 如果异常信息不包含 "PilotScopePullEnd"（这是正常结束信号），
+                # 则视为真正异常，向上抛出
                 raise e
-        return row
+                
+        return row  # 返回查询结果（可能为 None）
 
     def set_hint(self, key, value):
         """

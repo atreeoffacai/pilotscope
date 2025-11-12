@@ -81,108 +81,89 @@ class mscnQueryMeta(QueryMetaData):
             #     tokens[0] = self.tables[0]+"."+tokens[0]
             self.conditions_tokens.append(tokens)
 
+# 覆盖或重新定义 Feature（避免依赖原版对 label 的归一化）
+CLASS_VALUES = [0.0001, 0.001, 0.01, 0.1, 1, 10, 100, 1000, 10000]
+NUM_CLASSES = len(CLASS_VALUES)
 
-class Feature():
-    # The feature is related with vector_dicts, column_min_max_vals, label_min_max_val and samples (optional)
-    
-    # vector_dicts: a tuple with (table2vec, column2vec, op2vec, join2vec), which XXX2vec is a dict with XXX_name(key) and its one-hot code(value)
-    # column_min_max_vals: a dict with table_name.column_name(key) and a tuple(value), which the tuple is (min val of the column, max val of the column)
-    # label_min_max_val: a tuple with (min val of labels, max val of labels)
-    # vector_dicts and label_min_max_val is from training data, and column_min_max_vals is from schema.
-    
-    # num_materialized_samples: a value, which is the number of samples for each table, only if with_samples is true, go into effect.
-    # samples_dir: the directory of samples w.r.t each table, only if with_samples is true, go into effect.
-    # with_samples: bool, default is false. If true, the model is with samples, else, the model is without samples.
-    
-    # feature_dim: a tuple with (sample_feats, predicate_feats, join_feats)
-    def __init__(self) -> None:
-        # init parameters
+def value_to_class_index(value):
+    """value 就是 CLASS_VALUES中的一个值"""
+    index_of_10 = CLASS_VALUES.index(value)
+    return index_of_10
+
+def class_index_to_value(idx):
+    return CLASS_VALUES[int(idx)]
+
+class Feature:
+    def __init__(self):
         self.table2vec = None
         self.column2vec = None
         self.op2vec = None
         self.join2vec = None
         self.column_min_max_vals = None
-        self.label_min_val = None
-        self.label_max_val = None
-        
-        # if need samples
-        # self.num_materialized_samples = None
-        # self.samples_dir = None
-        # self.with_samples = None
-        
         self.feature_dim = None
-            
-    # tokens = (tables, joins, predicates)
+        # 相比于回归模型，去掉了下面的内容
+        # self.label_min_val = None
+        # self.label_max_val = None
+
     def fit(self, tokens, labels, schema):
         tables, joins, predicates = tokens
-        # Get column name dict
+        
         column_names = get_all_column_names(predicates)
         self.column2vec, _ = get_set_encoding(column_names)
 
-        # Get table name dict
         table_names = get_all_table_names(tables)
         self.table2vec, _ = get_set_encoding(table_names)
 
-        # Get operator name dict
         operators = get_all_operators(predicates)
         self.op2vec, _ = get_set_encoding(operators)
 
-        # Get join name dict
         join_set = get_all_joins(joins)
         self.join2vec, _ = get_set_encoding(join_set)
         
-        # Get featrue size
-        sample_feats = len(self.table2vec) 
-        # if self.with_samples:
-        #     sample_feats += self.num_materialized_samples
+        sample_feats = len(self.table2vec)
         predicate_feats = len(self.column2vec) + len(self.op2vec) + 1
         join_feats = len(self.join2vec)
         self.feature_dim = (sample_feats, predicate_feats, join_feats)
 
-        # Get min and max values for each column
         self.column_min_max_vals = {}
         for table_name, table_dict in schema.items():
-            # print(table_dict)
             for col_name, col_dict in table_dict["columns"].items():
-                col_fullname = ".".join([table_name, col_name])
-                # print(col_dict)
+                col_fullname = f"{table_name}.{col_name}"
                 self.column_min_max_vals[col_fullname] = [col_dict["min"], col_dict["max"]]
 
-        # Get feature encoding and proper normalization
-        # samples_enc = encode_samples(tables, samples, table2vec)
         samples_enc = encode_tables(tables, self.table2vec)
-        predicates_enc, joins_enc = encode_conditions(predicates, joins, self.column_min_max_vals, self.column2vec, self.op2vec, self.join2vec)
-        label_norm, self.label_min_val, self.label_max_val = normalize_labels(labels)
-        max_num_predicates = max([len(p) for p in predicates_enc])
-        max_num_joins = max([len(j) for j in predicates_enc])
-        train_dataset = make_dataset(samples_enc, predicates_enc, joins_enc, label_norm, max_num_joins, max_num_predicates)
-        return train_dataset
+        predicates_enc, joins_enc = encode_conditions(
+            predicates, joins, self.column_min_max_vals,
+            self.column2vec, self.op2vec, self.join2vec
+        )
         
+        # 不再归一化 labels！直接转为类别索引,首先确定这个lable是什么？
+        # 其实这个 label 是预定义的类别中的一个，已经被归类好了
+        class_idx_labels = [value_to_class_index(label) for label in labels]
+        
+        max_num_predicates = max([len(p) for p in predicates_enc]) if predicates_enc else 1
+        max_num_joins = max([len(j) for j in joins_enc]) if joins_enc else 1
+        
+        train_dataset = make_dataset(samples_enc, predicates_enc, joins_enc, class_idx_labels, max_num_joins, max_num_predicates)
+        return train_dataset
+
     def transform(self, queries):
         tables, joins, predicates = parse_queries(queries)
-        # Get feature encoding and proper normalization
-        # samples_enc = encode_samples(tables, samples, table2vec)
-        labels = [math.exp(self.label_min_val)] * len(queries)
         samples_enc = encode_tables(tables, self.table2vec)
-        predicates_enc, joins_enc = encode_conditions(predicates, joins, self.column_min_max_vals, self.column2vec, self.op2vec, self.join2vec)      
-        label_norm, _, _ = normalize_labels(labels, self.label_min_val, self.label_max_val)
-        max_num_joins = max([len(j) for j in joins_enc])
-        max_num_predicates = max([len(p) for p in predicates_enc])
-        transformed_dataset = make_dataset(samples_enc, predicates_enc, joins_enc, label_norm, max_num_joins, max_num_predicates)
-        return transformed_dataset
-    
-    def unnormalize_torch(self, vals):
-        vals = (vals * (self.label_max_val - self.label_min_val)) + self.label_min_val
-        return torch.exp(vals)
-
-    def unnormalize_labels(self, labels_norm):
-        # print(labels_norm)
-        labels_norm = np.array([x[0] for x in labels_norm], dtype=np.float32)
-        labels = (labels_norm * (self.label_max_val - self.label_min_val)) + self.label_min_val
-        return np.array(np.round(np.exp(labels)), dtype=np.int64)
+        predicates_enc, joins_enc = encode_conditions(
+            predicates, joins, self.column_min_max_vals,
+            self.column2vec, self.op2vec, self.join2vec
+        )
+        # dummy labels (not used in prediction)
+        dummy_labels = [0] * len(queries)
+        max_num_predicates = max([len(p) for p in predicates_enc]) if predicates_enc else 1
+        max_num_joins = max([len(j) for j in joins_enc]) if joins_enc else 1
+        dataset = make_dataset(samples_enc, predicates_enc, joins_enc, dummy_labels, max_num_joins, max_num_predicates)
+        return dataset
 
 
-# DeepDB style: query_no, query_str, true_card    
+# DeepDB style: query_no, query_str, true_card
+# 这里需要修改一下lable，需要想办法搞到真实值或者预测值才可以才行
 def load_queries(file_name):
     queries = []
     labels = []
