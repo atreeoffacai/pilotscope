@@ -47,14 +47,16 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
             self.pilot_data_interactor.pull_subquery_card()
             main_data: PilotTransData = self.pilot_data_interactor.execute(sql)
             for sub_sql in main_data.subquery_2_card.keys():
-                estCard = main_data.subquery_2_card[sub_sql] + 1 # 防止 除数 为 0
+                estCard = float(main_data.subquery_2_card[sub_sql]) + 1 # 防止 除数 为 0
                 self.pilot_data_interactor.pull_record()
                 data: PilotTransData = self.pilot_data_interactor.execute(sub_sql)
                 if (not data.records is None):
-                    trueCard = int(data.records.values[0][0]) + 1
+                    trueCard = float(data.records.values[0][0]) + 1
                     q_errors = [max(v * estCard / trueCard, trueCard / (v * estCard)) for v in CLASS_VALUES]
                     best_idx = q_errors.index(min(q_errors))
                     scale_factor = CLASS_VALUES[best_idx]
+                    if scale_factor == 0:
+                        print("warning: scale_factor is 0")
                     class_idx_label = best_idx  # 这就是你要的 label
                     # sf : scale factor
                     column_2_value = {"query": sub_sql, "card" : trueCard, "estCard" : estCard, "mscn_predefine_sf": scale_factor, "class_idx_label": class_idx_label}

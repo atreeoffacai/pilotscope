@@ -81,8 +81,8 @@ class mscnQueryMeta(QueryMetaData):
             #     tokens[0] = self.tables[0]+"."+tokens[0]
             self.conditions_tokens.append(tokens)
 
-# 覆盖或重新定义 Feature（避免依赖原版对 label 的归一化）
-CLASS_VALUES = [0.0001, 0.001, 0.01, 0.1, 1, 10, 100, 1000, 10000]
+# 覆盖或重新定义 Feature（避免依赖原版对 label 的归一化）,注意1要写成1.0，以保证float类型
+CLASS_VALUES = [0.0001, 0.001, 0.01, 0.1, 1.0, 10, 100, 1000, 10000]
 NUM_CLASSES = len(CLASS_VALUES)
 
 def value_to_class_index(value):

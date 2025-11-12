@@ -9,21 +9,15 @@ from torch.utils.data import DataLoader  # 用于批量加载数据
 
 # 导入项目自定义模块：特征处理工具
 from algorithm_examples.Mscn.source.mscn_utils import Feature
+from algorithm_examples.Mscn.source.mscn_utils import CLASS_VALUES
+from algorithm_examples.Mscn.source.mscn_utils import NUM_CLASSES
+from algorithm_examples.Mscn.source.mscn_utils import value_to_class_index
+from algorithm_examples.Mscn.source.mscn_utils import class_index_to_value
 
 # 再次导入 torch（可省略，此处冗余）
 import torch
 import torch.nn as nn        # 神经网络模块
 import torch.nn.functional as F  # 常用激活函数等
-
-CLASS_VALUES = [0.0001, 0.001, 0.01, 0.1, 1, 10, 100, 1000, 10000]
-NUM_CLASSES = len(CLASS_VALUES)
-def value_to_class_index(value):
-    """value 就是 CLASS_VALUES中的一个值"""
-    index_of_10 = CLASS_VALUES.index(value)
-    return index_of_10
-
-def class_index_to_value(idx):
-    return CLASS_VALUES[int(idx)]
 
 # ==============================
 # MSCN 模型架构定义
