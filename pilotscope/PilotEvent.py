@@ -194,7 +194,6 @@ class PretrainingModelEvent(Event, ABC):
         :param data_manager: The object that manages the collected data.
         :type data_manager: DataManager
         """
-        return
         is_terminate = False
         if self.enable_collection:
             while not is_terminate:

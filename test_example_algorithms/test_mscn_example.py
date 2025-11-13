@@ -18,6 +18,8 @@ from algorithm_examples.ExampleConfig import get_time_statistic_img_path
 from pilotscope.Common.Drawer import Drawer
 # 导入时间统计工具类，用于记录算法各阶段耗时
 from pilotscope.Common.TimeStatistic import TimeStatistic
+import csv
+import time
 
 # 定义一个单元测试类，用于测试 MSCN（多集合卷积网络）算法
 class MscnTest(unittest.TestCase):
@@ -37,6 +39,7 @@ class MscnTest(unittest.TestCase):
 
     # 测试 MSCN 算法的核心逻辑
     def test_mscn(self):
+        csv_path = "/home/pilotscope/PilotScopeCore/test_example_algorithms/Graduation-Pilotscope_stats_tiny.csv"
         try:
             # 获取 MSCN 的预设调度器，启用数据收集和模型训练功能
             scheduler = get_mscn_preset_scheduler(
@@ -48,19 +51,25 @@ class MscnTest(unittest.TestCase):
 
             # 从指定数据库加载测试用的 SQL 列表 这里是 db ='stats_tiny'
             sqls = load_test_sql(self.config.db)
+            with open(csv_path, mode='w', newline='') as csvfile:
+                writer = csv.writer(csvfile)
+                writer.writerow(['sql_id', 'execution_time_sec'])
 
-            # 遍历每一条 SQL 进行执行和性能统计,这里的变量 sql 是一个string类型的语句
-            for i, sql in enumerate(sqls):
-                # 每处理 10 条 SQL 打印一次进度信息
-                if i % 10 == 0:
-                    print("当前处理第 {} 条 SQL，总共 {} 条".format(i, len(sqls)))
+                # 遍历每一条 SQL 进行执行和性能统计,这里的变量 sql 是一个string类型的语句
+                for i, sql in enumerate(sqls):
+                    # 每处理 10 条 SQL 打印一次进度信息
+                    if i % 10 == 0:
+                        print("当前处理第 {} 条 SQL，总共 {} 条".format(i, len(sqls)))
 
-                # 开始记录 MSCN 算法处理当前 SQL 的耗时
-                TimeStatistic.start('Mscn')
-                # 使用调度器执行当前 SQL（可能包括预测、优化、执行等步骤）
-                scheduler.execute(sql)
-                # 结束记录耗时
-                TimeStatistic.end('Mscn')
+                    # 开始记录 MSCN 算法处理当前 SQL 的耗时
+                    TimeStatistic.start('Mscn')
+                    start_time = time.time()
+                    # 使用调度器执行当前 SQL（可能包括预测、优化、执行等步骤）
+                    scheduler.execute(sql)
+                    elapsed_time = time.time() - start_time
+                    writer.writerow([i, f"{elapsed_time:.6f}"])
+                    # 结束记录耗时
+                    TimeStatistic.end('Mscn')
 
             # 获取所有记录的累计耗时数据（字典：阶段名 -> 总耗时）
             name_2_value = TimeStatistic.get_sum_data()
