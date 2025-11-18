@@ -1,9 +1,11 @@
 import os
 import re
 import subprocess
+import time
 
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
+import datetime
 
 from pilotscope.Common.Index import Index
 from pilotscope.Common.SSHConnector import SSHConnector
@@ -106,9 +108,17 @@ class PostgreSQLController(BaseDBController):
             # 处理数据库操作异常
             if "canceling statement due to statement timeout" in str(e):
                 # 如果是语句超时，抛出自定义的超时异常
-                raise DBStatementTimeoutException(str(e))
-            else:
+                error_msg = f"SQL execution timeout. SQL: {sql}"
+                print(error_msg)
+                # 写入日志文件（追加模式）
+                with open("/home/pilotscope/sql_timeout_errors_one_minute.log", "a", encoding="utf-8") as f:
+                    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    f.write(f"[{timestamp}] {error_msg}\n")
+            elif "the database system is in recovery mode" in str(e) or "connection to server at" in str(e):
+                print("Database crash detected during SQL execution. waiting for recovery...")
+                time.sleep(300) # 等待五分钟
                 # 其他操作异常直接向上抛出
+            else:
                 raise e
                 
         except Exception as e:

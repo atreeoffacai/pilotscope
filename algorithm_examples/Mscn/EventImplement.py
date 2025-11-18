@@ -1,4 +1,5 @@
 from pandas import DataFrame
+from datetime import datetime
 
 from algorithm_examples.Mscn.source.mscn_model import MscnModel
 from algorithm_examples.Mscn.source.mscn_model import CLASS_VALUES
@@ -29,38 +30,46 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
 
     # 该函数返回的数据会被保存到 self.data_saving_table 指定的表中，如果这个表不存在就会重新构建，
     # 构建的表的列名和返回的数据的列名一致
-    def iterative_data_collection(self, db_controller: BaseDBController, train_data_manager: DataManager):
+    def iterative_data_collection(self, db_controller: BaseDBController, train_data_manager: DataManager, i:int, sql:str):
         '''该函数返回的数据会被保存到 self.data_saving_table 指定的表中，如果这个表不存在就会重新构建，
         构建的表的列名和返回的数据的列名一致。
         '''
-        print("start to collect data for MSCN algorithms")
-        self.sqls = load_training_sql(self.config.db)
-        if self.num_collection > 0:
-            train_sqls = self.sqls[:self.num_collection]
-        else:
-            train_sqls = self.sqls
         column_2_value_list = []
-        for i, sql in enumerate(train_sqls):
-            # print per 10
-            if i % 10 == 0:
-                print("current is the {}-th sql, total is {}. (print per 10)".format(i, len(train_sqls)))
-            self.pilot_data_interactor.pull_subquery_card()
-            main_data: PilotTransData = self.pilot_data_interactor.execute(sql)
-            for sub_sql in main_data.subquery_2_card.keys():
-                estCard = float(main_data.subquery_2_card[sub_sql]) + 1 # 防止 除数 为 0
-                self.pilot_data_interactor.pull_record()
-                data: PilotTransData = self.pilot_data_interactor.execute(sub_sql)
-                if (not data.records is None):
-                    trueCard = float(data.records.values[0][0]) + 1
-                    q_errors = [max(v * estCard / trueCard, trueCard / (v * estCard)) for v in CLASS_VALUES]
-                    best_idx = q_errors.index(min(q_errors))
-                    scale_factor = CLASS_VALUES[best_idx]
-                    if scale_factor == 0:
-                        print("warning: scale_factor is 0")
-                    class_idx_label = best_idx  # 这就是你要的 label
-                    # sf : scale factor
-                    column_2_value = {"query": sub_sql, "card" : trueCard, "estCard" : estCard, "mscn_predefine_sf": scale_factor, "class_idx_label": class_idx_label}
-                column_2_value_list.append(column_2_value)
+        self.pilot_data_interactor.pull_subquery_card()
+        main_data: PilotTransData = self.pilot_data_interactor.execute(sql)
+        if main_data is None:
+            return column_2_value_list, True
+        total_subqueries = len(main_data.subquery_2_card.keys())
+        for i, sub_sql in enumerate(main_data.subquery_2_card.keys()):
+            if i % 100 == 0:
+                print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, we have finished {i} sub_sql, the total nubmer is {total_subqueries}.")
+                print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, persist subquery records.")
+
+                # 我们每收集 100 个子查询的数据就存储一次，防止数据丢失，也防止占用内存过多
+                table = self.data_saving_table # 这个table是用来保存我们之前收集的数据的，下面我们要把我们的数据存在 table 中
+                train_data_manager.save_data_batch(table, column_2_value_list)
+                column_2_value_list = []
+                print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, subquery results have been persisted.")
+
+            estCard = float(main_data.subquery_2_card[sub_sql]) + 1 # 防止 除数 为 0
+            self.pilot_data_interactor.pull_record()
+            data: PilotTransData = self.pilot_data_interactor.execute(sub_sql)
+            if data is None:
+                print(f"skip a subquery because of execution error.")
+                continue
+            else:
+                print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, continue data for subquery.")
+            if (not data.records is None):
+                trueCard = float(data.records.values[0][0]) + 1
+                q_errors = [max(v * estCard / trueCard, trueCard / (v * estCard)) for v in CLASS_VALUES]
+                best_idx = q_errors.index(min(q_errors))
+                scale_factor = CLASS_VALUES[best_idx]
+                if scale_factor == 0:
+                    print("warning: scale_factor is 0")
+                class_idx_label = best_idx  # 这就是你要的 label
+                # sf : scale factor
+                column_2_value = {"query": sub_sql, "card" : trueCard, "estCard" : estCard, "mscn_predefine_sf": scale_factor, "class_idx_label": class_idx_label}
+            column_2_value_list.append(column_2_value)
         return column_2_value_list, True
 
     def custom_model_training(self, bind_pilot_model, db_controller: BaseDBController,

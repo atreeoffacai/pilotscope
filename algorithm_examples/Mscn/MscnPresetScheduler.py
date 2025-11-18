@@ -28,8 +28,8 @@ def get_mscn_preset_scheduler(config, enable_collection, enable_training, num_co
     mscn_handler = MscnCardPushHandler(mscn_pilot_model, config)
 
     # core
-    test_data_save_table = "{}_data_table".format(model_name)
-    pretrain_data_save_table = "{}_pretrain_data_table".format(model_name)
+    test_data_save_table = f"{model_name}_{config.db}_data_table"
+    pretrain_data_save_table = f"{model_name}_{config.db}_pretrain_data_table"
     scheduler: PilotScheduler = SchedulerFactory.create_scheduler(config)
     scheduler.register_custom_handlers([mscn_handler])
     scheduler.register_required_data(test_data_save_table, pull_execution_time=True)

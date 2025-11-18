@@ -330,8 +330,16 @@ class PilotDataInteractor:
             print(e)
             return None
         except Exception as e:
-            raise e
-        finally:
+            if "the database system is in recovery mode" in str(e) or "connection to server at" in str(e):
+                print(e)
+                print("Database crash detected during SQL execution. waiting for recovery...we skip this sql.")
+                time.sleep(450)  # 等待五分钟
+                return None
+            else:
+                print(e, f"sql: {sql}. waiting for recovery...")
+                time.sleep(450)  # 等待五分钟
+                return None
+        finally: # 主要执行了 try，就一定会执行finally
             if is_reset:
                 self.reset()
 

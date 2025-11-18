@@ -28,18 +28,20 @@ class MscnTest(unittest.TestCase):
     def setUp(self):
         # 创建 PostgreSQL 配置对象
         self.config: PilotConfig = PostgreSQLConfig()
-        # 设置要连接的数据库名称为 "stats_tiny"
-        self.config.db = "stats_tiny"
+        # 设置要连接的数据库名称
+        self.config.db = "imdbload"
         # 设置单条 SQL 执行的最大超时时间（单位：毫秒）
         self.config.sql_execution_timeout = 300000  # 5 分钟
         # 设置单次请求（如训练或推理）的最大超时时间（单位：毫秒）
         self.config.once_request_timeout = 300000  # 5 分钟
+        # 设置是否需要重新收集训练数据
+        self.config.need_collect_training_data = True
         # 指定当前测试的算法名称为 "mscn"
         self.algo = "mscn"
 
     # 测试 MSCN 算法的核心逻辑
     def test_mscn(self):
-        csv_path = "/home/pilotscope/PilotScopeCore/test_example_algorithms/Graduation-Pilotscope_stats_tiny.csv"
+        csv_path = f"/home/pilotscope/PilotScopeCore/test_example_algorithms/Graduation-Pilotscope_{self.config.db}.csv"
         try:
             # 获取 MSCN 的预设调度器，启用数据收集和模型训练功能
             scheduler = get_mscn_preset_scheduler(
@@ -49,7 +51,7 @@ class MscnTest(unittest.TestCase):
             )
             print("开始测试 SQL 查询...")
 
-            # 从指定数据库加载测试用的 SQL 列表 这里是 db ='stats_tiny'
+            # 从指定数据库加载测试用的 SQL 列表 
             sqls = load_test_sql(self.config.db)
             with open(csv_path, mode='w', newline='') as csvfile:
                 writer = csv.writer(csvfile)

@@ -84,6 +84,7 @@ class PostgreSQLConfig(PilotConfig):
         self.db_host_user = None
         self.db_host_pwd = None
         self.db_host_port = None
+        self.need_collect_training_data = True
 
     def enable_deep_control_local(self, pg_bin_path: str = None, pg_data_path: str = None):
         """

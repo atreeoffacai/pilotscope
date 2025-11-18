@@ -14,19 +14,52 @@ def get_path(sql_file):
     my_path = os.path.abspath(__file__)
     return os.path.join(os.path.dirname(my_path), sql_file)
 
+def simple_load_sql(folder_path):
+    """
+    读取指定文件夹下所有 .sql 文件的内容，并汇总到一个列表中。
+    参数:
+        folder_path (str): 要读取的文件夹路径。
+    返回:
+        List[str]: 包含每个 SQL 文件内容的列表，顺序按文件名排序。
+    """
+    sql_contents = []
+    
+    # 确保路径存在
+    if not os.path.isdir(folder_path):
+        raise ValueError(f"指定的路径不是一个有效目录: {folder_path}")
+    
+    # 获取所有 .sql 文件（不区分大小写）
+    sql_files = [f for f in os.listdir(folder_path) 
+                 if f.lower().endswith('.sql') and os.path.isfile(os.path.join(folder_path, f))]
+    
+    # 按文件名排序，保证顺序一致
+    sql_files.sort()
+    
+    for filename in sql_files:
+        file_path = os.path.join(folder_path, filename)
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+                sql_contents.append(content)
+        except Exception as e:
+            print(f"警告：无法读取文件 {file_path}，错误: {e}")
+            # 可选择跳过或抛出异常，这里选择跳过
+    
+    return sql_contents
 
 def load_training_sql(db):
     if "stats_tiny" == db.lower():
         return StatsTinyDataset(DatabaseEnum.POSTGRESQL).read_train_sql()
-    elif "stats" in db.lower():
+    elif "stats" == db.lower():
         return StatsDataset(DatabaseEnum.POSTGRESQL).read_train_sql()
-    elif "imdb" in db:
+    elif "imdb" == db:
         return ImdbDataset(DatabaseEnum.POSTGRESQL).read_train_sql()
-    elif "tpcds" in db.lower():
+    elif "imdbload" == db:
+        return simple_load_sql("/home/pilotscope/PilotScopeCore/queries/join-order-benchmark/")
+    elif "tpcds" == db.lower():
         return TpcdsDataset(DatabaseEnum).read_train_sql()
     else:
         raise NotImplementedError
-
 
 def load_test_sql(db):
     if "stats_tiny" == db.lower():
@@ -35,6 +68,8 @@ def load_test_sql(db):
         return StatsDataset(DatabaseEnum.POSTGRESQL).read_test_sql()
     elif "imdb" in db:
         return ImdbDataset(DatabaseEnum.POSTGRESQL).read_test_sql()
+    elif "imdbload" in db:
+        return simple_load_sql("/home/pilotscope/PilotScopeCore/queries/join-order-benchmark/")
     elif "tpcds" in db.lower():
         return TpcdsDataset(DatabaseEnum).read_test_sql()
     else:

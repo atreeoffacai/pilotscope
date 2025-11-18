@@ -6,6 +6,7 @@ from pilotscope.Factory.DBControllerFectory import DBControllerFactory
 from pilotscope.PilotConfig import PilotConfig
 from pilotscope.PilotModel import PilotModel
 from pilotscope.Common.Thread import ValueThread
+from algorithm_examples.utils import load_training_sql
 
 
 class Event(ABC):
@@ -194,12 +195,27 @@ class PretrainingModelEvent(Event, ABC):
         :param data_manager: The object that manages the collected data.
         :type data_manager: DataManager
         """
+        if self.config.need_collect_training_data == False:
+            print("Don't require re-collecting the training data. ")
+            return
         is_terminate = False
         if self.enable_collection:
             while not is_terminate:
-                column_2_value_list, is_terminate = self.iterative_data_collection(db_controller, data_manager)
-                table = self.data_saving_table # 这个table是用来保存我们之前收集的数据的，下面我们要把我们的数据存在 table 中
-                data_manager.save_data_batch(table, column_2_value_list)
+                print("start to collect data for MSCN algorithms")
+                self.sqls = load_training_sql(self.config.db)
+                if self.num_collection > 0:
+                    train_sqls = self.sqls[:self.num_collection]
+                else:
+                    train_sqls = self.sqls
+                for i, sql in enumerate(train_sqls):
+                    if i <= 68:
+                        continue
+                    column_2_value_list, is_terminate = self.iterative_data_collection(db_controller, data_manager, i, sql)
+                    if len(column_2_value_list) == 0:
+                        print(f"skip storing data for {i}-th sql because no data collected.")
+                        continue
+                    print(f"finish collecting data for {i}-th sql. the total number is {len(train_sqls)}. we collected {len(column_2_value_list)} card values in this run")
+                is_terminate = True
 
     def _model_training(self, db_controller: BaseDBController, train_data_manager: DataManager):
         """
@@ -215,7 +231,7 @@ class PretrainingModelEvent(Event, ABC):
             self._model.save_model()
 
     @abstractmethod
-    def iterative_data_collection(self, db_controller: BaseDBController, train_data_manager: DataManager):
+    def iterative_data_collection(self, db_controller: BaseDBController, train_data_manager: DataManager, i: int, sql: str):
         """
         用户应实现此方法，以定义自定义数据收集的迭代过程。
         每次迭代应返回一个列表，其中每个元素是一个字典，表示每一列的列名及其对应的值。
