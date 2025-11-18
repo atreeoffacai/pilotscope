@@ -41,16 +41,6 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
             return column_2_value_list, True
         total_subqueries = len(main_data.subquery_2_card.keys())
         for i, sub_sql in enumerate(main_data.subquery_2_card.keys()):
-            if i % 100 == 0:
-                print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, we have finished {i} sub_sql, the total nubmer is {total_subqueries}.")
-                print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, persist subquery records.")
-
-                # 我们每收集 100 个子查询的数据就存储一次，防止数据丢失，也防止占用内存过多
-                table = self.data_saving_table # 这个table是用来保存我们之前收集的数据的，下面我们要把我们的数据存在 table 中
-                train_data_manager.save_data_batch(table, column_2_value_list)
-                column_2_value_list = []
-                print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, subquery results have been persisted.")
-
             estCard = float(main_data.subquery_2_card[sub_sql]) + 1 # 防止 除数 为 0
             self.pilot_data_interactor.pull_record()
             data: PilotTransData = self.pilot_data_interactor.execute(sub_sql)
@@ -58,7 +48,7 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
                 print(f"skip a subquery because of execution error.")
                 continue
             else:
-                print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, continue data for subquery.")
+                print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, continue data for subquery. {i} / {total_subqueries}")
             if (not data.records is None):
                 trueCard = float(data.records.values[0][0]) + 1
                 q_errors = [max(v * estCard / trueCard, trueCard / (v * estCard)) for v in CLASS_VALUES]
@@ -70,6 +60,14 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
                 # sf : scale factor
                 column_2_value = {"query": sub_sql, "card" : trueCard, "estCard" : estCard, "mscn_predefine_sf": scale_factor, "class_idx_label": class_idx_label}
             column_2_value_list.append(column_2_value)
+            if i != 0 and i % 100 == 0:
+                print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, persist subquery records.")
+
+                # 我们每收集 100 个子查询的数据就存储一次，防止数据丢失，也防止占用内存过多
+                table = self.data_saving_table # 这个table是用来保存我们之前收集的数据的，下面我们要把我们的数据存在 table 中
+                train_data_manager.save_data_batch(table, column_2_value_list)
+                column_2_value_list = []
+                print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, subquery results have been persisted.")
         return column_2_value_list, True
 
     def custom_model_training(self, bind_pilot_model, db_controller: BaseDBController,
