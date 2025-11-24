@@ -73,6 +73,8 @@ class mscnQueryMeta(QueryMetaData):
             op = Tokenizer().tokenize(cond.sql())[-2]
             tokens.append(op.text)
             value = cond.find(exp.Literal)
+            if value is None:
+                continue
             tokens.append(value.sql())
             # if(not("." in tokens[0] or len(self.tables)==1)): # DEL it after dbg 
             #     print(self.raw)
@@ -129,7 +131,21 @@ class Feature:
         for table_name, table_dict in schema.items():
             for col_name, col_dict in table_dict["columns"].items():
                 col_fullname = f"{table_name}.{col_name}"
-                self.column_min_max_vals[col_fullname] = [col_dict["min"], col_dict["max"]]
+
+                # ---- FIX: 有些列没有 min/max，比如 text/varchar ----
+                min_val = col_dict.get("min", None)
+                max_val = col_dict.get("max", None)
+
+                if min_val is None or max_val is None:
+                    # 不报错，但给予默认值
+                    # 1. 对字符串列：min=0, max=1
+                    # 2. 对布尔列：min=0, max=1
+                    # 3. 对日期列：转为时间戳，否则也给默认值
+                    # 这里我们直接采用最简单，普适的策略：
+                    print(f"Warning: column {col_fullname} lacks min/max, using default 0/1")
+                    min_val, max_val = 0, 1
+
+                self.column_min_max_vals[col_fullname] = [min_val, max_val]
 
         samples_enc = encode_tables(tables, self.table2vec)
         predicates_enc, joins_enc = encode_conditions(

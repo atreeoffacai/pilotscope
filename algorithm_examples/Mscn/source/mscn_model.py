@@ -35,26 +35,28 @@ class SetConv(nn.Module):
         self.out_mlp2 = nn.Linear(hid_units, num_classes)  # 输出 9 类
 
     def forward(self, samples, predicates, joins, sample_mask, predicate_mask, join_mask):
+        # 定义一个极小值防止除零
+        epsilon = 1e-8
         hid_sample = F.relu(self.sample_mlp1(samples))
         hid_sample = F.relu(self.sample_mlp2(hid_sample))
         hid_sample = hid_sample * sample_mask  # Mask
         hid_sample = torch.sum(hid_sample, dim=1, keepdim=False)
         sample_norm = sample_mask.sum(1, keepdim=False)
-        hid_sample = hid_sample / sample_norm  # Calculate average only over non-masked parts
+        hid_sample = hid_sample / (sample_norm + epsilon)  # Calculate average only over non-masked parts
 
         hid_predicate = F.relu(self.predicate_mlp1(predicates))
         hid_predicate = F.relu(self.predicate_mlp2(hid_predicate))
         hid_predicate = hid_predicate * predicate_mask
         hid_predicate = torch.sum(hid_predicate, dim=1, keepdim=False)
         predicate_norm = predicate_mask.sum(1, keepdim=False)
-        hid_predicate = hid_predicate / predicate_norm
+        hid_predicate = hid_predicate / (predicate_norm + epsilon)
 
         hid_join = F.relu(self.join_mlp1(joins))
         hid_join = F.relu(self.join_mlp2(hid_join))
         hid_join = hid_join * join_mask
         hid_join = torch.sum(hid_join, dim=1, keepdim=False)
         join_norm = join_mask.sum(1, keepdim=False)
-        hid_join = hid_join / join_norm
+        hid_join = hid_join / (join_norm + epsilon)
 
         hid = torch.cat((hid_sample, hid_predicate, hid_join), 1)
         hid = F.relu(self.out_mlp1(hid))
@@ -123,6 +125,8 @@ class MscnModel:
 
     def save(self, path):
         os.makedirs(path, exist_ok=True)
+        if self._net is None:
+            raise ValueError("Model not initialized, cannot save.")
         torch.save(self._net.state_dict(), _nn_path(path))
         with open(_feature_generator_path(path), "wb") as f:
             joblib.dump(self._feature_generator, f)
@@ -130,18 +134,23 @@ class MscnModel:
             joblib.dump(self._input_feature_dim, f)
 
     def fit(self, tokens, labels, schema, hid_units=256, num_epochs=100, batch_size=2048):
+        print("feature generator initializing...")
         self._feature_generator = Feature()
         print("Fitting feature generator...")
         train_dataset = self._feature_generator.fit(tokens, labels, schema)
+        print("Fitting feature generator finished.")
         
-        self._input_feature_dim = (*self._feature_generator.feature_dim, hid_units)
-        self._net = SetConv(*self._input_feature_dim, num_classes=NUM_CLASSES)
-        self._net = self._net.float()
-        optimizer = torch.optim.Adam(self._net.parameters(), lr=0.001)
-        criterion = nn.CrossEntropyLoss() # 适用于单标签多分类
-
+        if self._feature_generator is None:
+            raise ValueError("Feature generator not initialized.")
+        if self._feature_generator.feature_dim is None:
+            raise ValueError("Feature dimensions not set in feature generator.")
+        sample_feats, predicate_feats, join_feats = self._feature_generator.feature_dim
+        self._net = SetConv(sample_feats, predicate_feats, join_feats, hid_units, num_classes=NUM_CLASSES).float()
         if CUDA:
             self._net.cuda()
+
+        optimizer = torch.optim.Adam(self._net.parameters(), lr=0.001)
+        criterion = nn.CrossEntropyLoss() # 适用于单标签多分类
 
         train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
         self._net.train()
@@ -151,6 +160,10 @@ class MscnModel:
             total_loss = 0.0
             for batch in train_loader:
                 samples, predicates, joins, class_idx_labels, sample_masks, predicate_masks, join_masks = batch
+                # mask shape fix
+                sample_masks = sample_masks.unsqueeze(-1)
+                predicate_masks = predicate_masks.unsqueeze(-1)
+                join_masks = join_masks.unsqueeze(-1)
                 
                 if CUDA:
                     samples, predicates, joins = samples.cuda(), predicates.cuda(), joins.cuda()
@@ -169,75 +182,69 @@ class MscnModel:
 
         print(f"Training finished. Time: {time.time() - start_time:.2f}s, batch size: {batch_size}")
 
-    def predict(self, queries):
-        """
-        对输入的 SQL 查询列表进行预测，返回预测的类别索引、对应的实际代价值以及推理耗时。
-        
-        参数:
-            queries: 待预测的查询列表（例如 SQL 字符串列表）
-        
-        返回:
-            pred_indices: 每个查询预测出的类别索引列表（整数，范围 0~8）
-            pred_values: 每个查询对应的实际代价值列表（如 [0.1, 10, 1000]）
-            t_total: 模型前向推理所花费的总时间（秒）
-        """
-        # 使用特征生成器将原始查询转换为模型可接受的张量格式
-        data = self._feature_generator.transform(queries)
-        
-        # 创建数据加载器，将所有查询打包成一个 batch（一次性处理）
-        data_loader = DataLoader(data, batch_size=len(queries))
-        
-        # 设置模型为评估模式（关闭 dropout、batch norm 等训练时行为）
-        self._net.eval()
-        
-        # 初始化总推理时间为 0
-        t_total = 0.0
-        
-        # 存储每个查询预测出的类别索引
-        pred_indices = []
+    def predict(self, queries, batch_size=256):
+            """
+            对输入 SQL 查询列表进行预测
+            """
+            # 1. 模型 setup 放在循环外
+            if self._net is None or self._feature_generator is None:
+                raise ValueError("Model or feature generator not loaded. Please load or train the model first.")
+            self._net.eval()
+            if CUDA:
+                self._net.cuda()
 
-        # 禁用梯度计算，节省内存并加速推理
-        with torch.no_grad():
-            # 遍历数据加载器（此处只会循环一次，因为整个 batch 已包含所有查询）
-            for batch in data_loader:
-                # 解包 batch 数据：
-                # samples: 表示涉及的表的特征
-                # predicates: 谓词（WHERE 条件）特征
-                # joins: JOIN 条件特征
-                # _ : 占位符，此处是标签（预测时不需要，故忽略）
-                # sample_masks 等：用于屏蔽无效位置的掩码
-                samples, predicates, joins, _, sample_masks, predicate_masks, join_masks = batch
-                
-                # 如果启用了 CUDA（GPU），将所有张量移至 GPU
-                if CUDA:
-                    samples, predicates, joins = samples.cuda(), predicates.cuda(), joins.cuda()
-                    sample_masks, predicate_masks, join_masks = (
-                        sample_masks.cuda(), predicate_masks.cuda(), join_masks.cuda()
+            # 生成特征
+            data = self._feature_generator.transform(queries)
+
+            # 不要把所有 query 一次性塞进一个 batch，否则容易 OOM
+            data_loader = DataLoader(data, batch_size=batch_size, shuffle=False)
+
+            pred_indices = []
+            t_total = 0.0
+
+            with torch.no_grad():
+                for batch in data_loader:
+                    # 解包 batch 数据
+                    # 优化小细节：既然知道这里是占位符 label，用下划线 _ 表示忽略更符合 Python 惯例
+                    samples, predicates, joins, _, sample_masks, predicate_masks, join_masks = batch
+
+                    # 调整 mask shape 与训练保持一致
+                    sample_masks = sample_masks.unsqueeze(-1)
+                    predicate_masks = predicate_masks.unsqueeze(-1)
+                    join_masks = join_masks.unsqueeze(-1)
+
+                    if CUDA:
+                        # 这里只移动数据，不要移动模型
+                        samples = samples.cuda()
+                        predicates = predicates.cuda()
+                        joins = joins.cuda()
+                        sample_masks = sample_masks.cuda()
+                        predicate_masks = predicate_masks.cuda()
+                        join_masks = join_masks.cuda()
+
+                    # 2. 修复 GPU 计时同步问题
+                    if CUDA: torch.cuda.synchronize() # 等待 GPU 上一个任务完成
+                    t0 = time.time()
+
+                    logits = self._net(
+                        samples, predicates, joins,
+                        sample_masks, predicate_masks, join_masks
                     )
 
-                # 记录推理开始时间
-                t0 = time.time()
-                
-                # 前向传播：输入特征，得到模型输出的 logits
-                logits = self._net(
-                    samples, predicates, joins,
-                    sample_masks, predicate_masks, join_masks
-                )
-                
-                # 累加本次推理耗时
-                t_total += time.time() - t0
+                    # 修复 GPU 计时同步问题
+                    if CUDA: torch.cuda.synchronize() # 等待模型计算完成
+                    t_total += (time.time() - t0)
 
-                # 对 logits 沿类别维度（dim=1）取 argmax，得到预测的类别索引
-                # 并将结果从 GPU 移回 CPU，转换为 NumPy 数组
-                preds = torch.argmax(logits, dim=1).cpu().numpy()
-                
-                # 将当前 batch 的预测结果，即lable，添加到总列表中
-                pred_indices.extend(preds)
+                    preds = torch.argmax(logits, dim=1).cpu().numpy()
+                    pred_indices.extend(preds)
 
-        # 将类别索引映射为实际的预定义代价值（如 0.0001, 0.01, 1000 等）
-        pred_scale_factor_values = [class_index_to_value(idx) for idx in pred_indices]
-        
-        # 返回：类别索引列表、scale_factor列表、总推理时间
-        return pred_indices, pred_scale_factor_values, t_total
+            # 映射为实际值
+            pred_values = [class_index_to_value(idx) for idx in pred_indices]
+
+            # 可以考虑计算平均耗时，因为不同 batch size 总耗时不同
+            # avg_time_per_query = t_total / len(queries) if queries else 0
+
+            return pred_indices, pred_values, t_total
+
         
     

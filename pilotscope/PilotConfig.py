@@ -39,6 +39,11 @@ class PilotConfig:
         self._is_local = True
         self.sql_execution_timeout = sql_execution_timeout
         self.once_request_timeout = once_request_timeout
+        self.start_sql_idx = 0
+        self.start_subsql_idx = 0
+        self.need_collect_training_data = True
+        self.idx_config_file_path = ""
+        self.is_test = False
 
         # pretraining
         self.pretraining_model = TrainSwitchMode.WAIT
@@ -84,7 +89,6 @@ class PostgreSQLConfig(PilotConfig):
         self.db_host_user = None
         self.db_host_pwd = None
         self.db_host_port = None
-        self.need_collect_training_data = True
 
     def enable_deep_control_local(self, pg_bin_path: str = None, pg_data_path: str = None):
         """

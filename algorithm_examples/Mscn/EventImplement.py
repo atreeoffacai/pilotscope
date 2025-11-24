@@ -1,5 +1,6 @@
 from pandas import DataFrame
 from datetime import datetime
+import json
 
 from algorithm_examples.Mscn.source.mscn_model import MscnModel
 from algorithm_examples.Mscn.source.mscn_model import CLASS_VALUES
@@ -40,7 +41,11 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
         if main_data is None:
             return column_2_value_list, True
         total_subqueries = len(main_data.subquery_2_card.keys())
-        for i, sub_sql in enumerate(main_data.subquery_2_card.keys()):
+        for sub_sql_i, sub_sql in enumerate(main_data.subquery_2_card.keys()): # 好像有一个脏数据，谨防 column_2_value_list为空的时候就进行存储的情况
+            if self.config.is_test == False and sub_sql_i <= self.config.start_subsql_idx and i == self.config.start_sql_idx:
+                continue
+            # if sub_sql_i <= 3200 and i == 71:
+            #     continue
             estCard = float(main_data.subquery_2_card[sub_sql]) + 1 # 防止 除数 为 0
             self.pilot_data_interactor.pull_record()
             data: PilotTransData = self.pilot_data_interactor.execute(sub_sql)
@@ -48,7 +53,13 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
                 print(f"skip a subquery because of execution error.")
                 continue
             else:
-                print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, continue data for subquery. {i} / {total_subqueries}")
+                print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, continue data for subquery. {sub_sql_i} / {total_subqueries}, current sql index: {i}")
+                config_data = {
+                    "start_sql_idx": i,
+                    "start_subsql_idx": sub_sql_i
+                }
+                with open(self.config.idx_config_file_path, 'w', encoding='utf-8') as f:
+                    json.dump(config_data, f, ensure_ascii=False, indent=4)
             if (not data.records is None):
                 trueCard = float(data.records.values[0][0]) + 1
                 q_errors = [max(v * estCard / trueCard, trueCard / (v * estCard)) for v in CLASS_VALUES]
@@ -60,7 +71,7 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
                 # sf : scale factor
                 column_2_value = {"query": sub_sql, "card" : trueCard, "estCard" : estCard, "mscn_predefine_sf": scale_factor, "class_idx_label": class_idx_label}
             column_2_value_list.append(column_2_value)
-            if i != 0 and i % 100 == 0:
+            if (sub_sql_i != 0 and sub_sql_i % 100 == 0) or (sub_sql_i == total_subqueries -1):
                 print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, persist subquery records.")
 
                 # 我们每收集 100 个子查询的数据就存储一次，防止数据丢失，也防止占用内存过多
@@ -83,8 +94,12 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
             if self.num_training > 0:
                 data = data[:self.num_training]
             print(f"Train mscn on {data.shape[0]} sql-scale_factor pairs")
+            print(f"queries parsing...")
             tables, joins, predicates = parse_queries(data["query"].values) # 获取某一列数据
+            print(f"queries parse finished. schema loading...")
             schema = load_schema(self.pilot_data_interactor.db_controller)
+            print(f"schema loading finished. model initializing...")
             model = MscnModel()
+            print(f"model initializing finished. model fitting...")
             model.fit((tables, joins, predicates), data["mscn_predefine_sf"].values, schema, num_epochs = self.num_epoch)
         return model
