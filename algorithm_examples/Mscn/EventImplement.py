@@ -93,13 +93,13 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
             data: DataFrame = data_manager.read_all(self.data_saving_table) # 从关系表data_saving_table里读取之前收集的数据
             if self.num_training > 0:
                 data = data[:self.num_training]
-            print(f"Train mscn on {data.shape[0]} sql-scale_factor pairs")
-            print(f"queries parsing...")
-            tables, joins, predicates = parse_queries(data["query"].values) # 获取某一列数据
-            print(f"queries parse finished. schema loading...")
+            print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, Train mscn on {data.shape[0]} sql-scale_factor pairs")
+            print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, queries parsing...")
+            tables, joins, predicates = parse_queries(data["query"].values, is_test=False) # 获取某一列数据
+            print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, queries parse finished. schema loading...")
             schema = load_schema(self.pilot_data_interactor.db_controller)
-            print(f"schema loading finished. model initializing...")
+            print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, schema loading finished. model initializing...")
             model = MscnModel()
-            print(f"model initializing finished. model fitting...")
+            print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, model initializing finished. model fitting...")
             model.fit((tables, joins, predicates), data["mscn_predefine_sf"].values, schema, num_epochs = self.num_epoch)
         return model

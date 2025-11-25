@@ -18,10 +18,12 @@ from algorithm_examples.ExampleConfig import get_time_statistic_img_path
 from pilotscope.Common.Drawer import Drawer
 # 导入时间统计工具类，用于记录算法各阶段耗时
 from pilotscope.Common.TimeStatistic import TimeStatistic
+from datetime import datetime
 import csv
 import time
 import json
 import os
+
 
 # 定义一个单元测试类，用于测试 MSCN（多集合卷积网络）算法
 class MscnTest(unittest.TestCase):
@@ -86,9 +88,7 @@ class MscnTest(unittest.TestCase):
 
                 # 遍历每一条 SQL 进行执行和性能统计,这里的变量 sql 是一个string类型的语句
                 for i, sql in enumerate(sqls):
-                    # 每处理 10 条 SQL 打印一次进度信息
-                    if i % 10 == 0:
-                        print("当前处理第 {} 条 SQL，总共 {} 条".format(i, len(sqls)))
+                    print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, 当前处理第 {i} 条 SQL，总共 {len(sqls)} 条")
 
                     # 开始记录 MSCN 算法处理当前 SQL 的耗时
                     TimeStatistic.start('Mscn')
@@ -102,7 +102,6 @@ class MscnTest(unittest.TestCase):
                         writer.writerow([i, f"{0.0:.6f}", sql])
                     # 结束记录耗时
                     TimeStatistic.end('Mscn')
-
 
             # 获取所有记录的累计耗时数据（字典：阶段名 -> 总耗时）
             name_2_value = TimeStatistic.get_sum_data()

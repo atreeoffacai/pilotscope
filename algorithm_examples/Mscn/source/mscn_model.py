@@ -161,9 +161,9 @@ class MscnModel:
             for batch in train_loader:
                 samples, predicates, joins, class_idx_labels, sample_masks, predicate_masks, join_masks = batch
                 # mask shape fix
-                sample_masks = sample_masks.unsqueeze(-1)
-                predicate_masks = predicate_masks.unsqueeze(-1)
-                join_masks = join_masks.unsqueeze(-1)
+                # sample_masks = sample_masks.unsqueeze(-1)
+                # predicate_masks = predicate_masks.unsqueeze(-1)
+                # join_masks = join_masks.unsqueeze(-1)
                 
                 if CUDA:
                     samples, predicates, joins = samples.cuda(), predicates.cuda(), joins.cuda()
@@ -209,9 +209,9 @@ class MscnModel:
                     samples, predicates, joins, _, sample_masks, predicate_masks, join_masks = batch
 
                     # 调整 mask shape 与训练保持一致
-                    sample_masks = sample_masks.unsqueeze(-1)
-                    predicate_masks = predicate_masks.unsqueeze(-1)
-                    join_masks = join_masks.unsqueeze(-1)
+                    # sample_masks = sample_masks.unsqueeze(-1)
+                    # predicate_masks = predicate_masks.unsqueeze(-1)
+                    # join_masks = join_masks.unsqueeze(-1)
 
                     if CUDA:
                         # 这里只移动数据，不要移动模型

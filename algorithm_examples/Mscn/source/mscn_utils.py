@@ -4,6 +4,7 @@ import math
 import time
 import torch
 import numpy as np
+import pickle
 from algorithm_examples.Mscn.source.data import make_dataset, normalize_labels, get_all_column_names, get_set_encoding, get_all_table_names, get_all_operators, get_all_joins, chunks, normalize_data
 
 from sqlglot import parse_one, exp
@@ -103,6 +104,7 @@ class Feature:
         self.join2vec = None
         self.column_min_max_vals = None
         self.feature_dim = None
+        self.is_test = False
         # 相比于回归模型，去掉了下面的内容
         # self.label_min_val = None
         # self.label_max_val = None
@@ -142,7 +144,7 @@ class Feature:
                     # 2. 对布尔列：min=0, max=1
                     # 3. 对日期列：转为时间戳，否则也给默认值
                     # 这里我们直接采用最简单，普适的策略：
-                    print(f"Warning: column {col_fullname} lacks min/max, using default 0/1")
+                    print(f"Warning: column {col_fullname} lacks min/max, using default 0/1", end='\r')
                     min_val, max_val = 0, 1
 
                 self.column_min_max_vals[col_fullname] = [min_val, max_val]
@@ -164,7 +166,7 @@ class Feature:
         return train_dataset
 
     def transform(self, queries):
-        tables, joins, predicates = parse_queries(queries)
+        tables, joins, predicates = parse_queries(queries, is_test=True)
         samples_enc = encode_tables(tables, self.table2vec)
         predicates_enc, joins_enc = encode_conditions(
             predicates, joins, self.column_min_max_vals,
@@ -218,18 +220,52 @@ def load_schema(db_control: PostgreSQLController):
     return table_2_info
 
 # parse queries into tokens with mscn style
-def parse_queries(queries):
-        joins = []
-        predicates = []
-        tables = []
-        for sql in queries:
-            meta_data = mscnQueryMeta(sql)
-            join = [join.sql() for join in meta_data.joins]
-            predicate = meta_data.conditions_tokens
-            joins.append(join if len(join) != 0 else [""])
-            predicates.append(predicate if len(predicate) != 0 else [""])
-            tables.append(meta_data.tables)
-        return tables, joins, predicates
+def parse_queries(queries,is_test=True, cache_file="/home/pilotscope/PilotScopeCore/test_example_algorithms/parsed_results.pkl"):
+    # --- 1. 检查是否有缓存文件 ---
+    if os.path.exists(cache_file) and not is_test:
+        print(f"发现缓存文件: {cache_file}，正在加载...")
+        try:
+            with open(cache_file, 'rb') as f:
+                # 直接读取并返回保存的数据
+                data = pickle.load(f)
+            print("加载完成！")
+            return data # data 就是 (tables, joins, predicates)
+        except Exception as e:
+            print(f"加载缓存失败，将重新计算。错误: {e}")
+
+    # --- 2. 如果没有缓存，执行原有的计算逻辑 ---
+    print("未发现缓存或加载失败或正在进行test，开始重新解析...")
+    joins = []
+    predicates = []
+    tables = []
+    
+    for i, sql in enumerate(queries):
+        print(f"Parsing query: {i + 1} / {len(queries)}", end='\r')
+        
+        # 假设 mscnQueryMeta 是你在外部定义的类
+        meta_data = mscnQueryMeta(sql)
+        
+        join = [join.sql() for join in meta_data.joins]
+        predicate = meta_data.conditions_tokens
+        
+        joins.append(join if len(join) != 0 else [""])
+        predicates.append(predicate if len(predicate) != 0 else [""])
+        tables.append(meta_data.tables)
+
+    
+
+    # --- 3. 计算完成后，保存结果到文件 ---
+    if is_test:
+        print("Test模式下，不保存缓存文件。")
+    else:
+        print("\n解析完成，正在保存缓存...")
+        results = (tables, joins, predicates)
+        with open(cache_file, 'wb') as f:
+            pickle.dump(results, f)
+        
+        print(f"结果已保存至: {cache_file}")
+    
+    return tables, joins, predicates
     
 # load tokens from token_file(MSCN style) or query_file(DeepDB style)
 # if token_file does not exist, load query_file, parse queries into tokens and dump tokens into token_file
@@ -253,7 +289,7 @@ def load_tokens(query_file, token_file):
             queries, labels = load_queries(query_file)
             print("Parsing queries ...")
             start = time.time()
-            tables, joins, predicates = parse_queries(queries)
+            tables, joins, predicates = parse_queries(queries, is_test=True)
             total = time.time()-start
             print("Parsing time per query: {:.2f} ms and all: {:.2f} s".format(total / len(queries) * 1000, total))
             print("Dump tokens to: ", token_file)
@@ -336,6 +372,11 @@ def encode_conditions(predicates, joins, column_min_max_vals, column2vec, op2vec
                 column = predicate[0]
                 operator = predicate[1]
                 val = predicate[2]
+                try:
+                    float(val)
+                except:
+                    continue
+
                 norm_val = normalize_data(val, column, column_min_max_vals)
 
                 pred_vec = []
@@ -347,6 +388,15 @@ def encode_conditions(predicates, joins, column_min_max_vals, column2vec, op2vec
                 pred_vec = np.zeros((len(column2vec) + len(op2vec) + 1))
 
             predicates_enc[i].append(pred_vec)
+        
+        # ==========================================================
+        # [修复重点] 添加以下代码：防止 predicates_enc[i] 为空
+        # 如果循环结束后列表仍然为空（说明 query 是空的或者所有谓词都被跳过了）
+        # 我们必须手动添加一个全零向量，否则 np.vstack 会报错
+        # ==========================================================
+        if len(predicates_enc[i]) == 0:
+            pred_vec = np.zeros((len(column2vec) + len(op2vec) + 1))
+            predicates_enc[i].append(pred_vec)
 
         for predicate in joins[i]:
             # Join instruction
@@ -357,4 +407,11 @@ def encode_conditions(predicates, joins, column_min_max_vals, column2vec, op2vec
             if predicate in join2vec.keys(): # NOT SURE: TO IGNORE UNKNOWN JOIN
                 join_vec = join2vec[predicate]   
                 joins_enc[i].append(join_vec)
+
+        # [建议] 对 Joins 也做同样的防护（虽然你的报错目前只在 Predicates）
+        if len(joins_enc[i]) == 0:
+             # 如果 join2vec 里的向量长度固定，可以用类似的方法补 0，
+             # 或者让 make_dataset 的逻辑去处理 max_num_joins=0 的情况。
+             # 这里的报错主要是 predicates 引起的，修复上面即可。
+             pass
     return predicates_enc, joins_enc
