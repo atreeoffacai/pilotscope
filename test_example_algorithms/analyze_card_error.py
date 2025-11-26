@@ -30,7 +30,7 @@ cursor.itersize = 2000
 
 sql = """
 SELECT query, card, "estCard"
-FROM mscn_imdbload_pretrain_data_table;
+FROM mscn_imdbload_pretrain_data_table_simple;
 """
 cursor.execute(sql)
 

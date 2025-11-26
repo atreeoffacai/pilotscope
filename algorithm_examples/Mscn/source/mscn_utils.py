@@ -85,7 +85,7 @@ class mscnQueryMeta(QueryMetaData):
             self.conditions_tokens.append(tokens)
 
 # 覆盖或重新定义 Feature（避免依赖原版对 label 的归一化）,注意1要写成1.0，以保证float类型
-CLASS_VALUES = [0.0001, 0.001, 0.01, 0.1, 1.0, 10, 100, 1000, 10000]
+CLASS_VALUES = [1.0, 2.0, 5.0, 10.0, 50.0, 100.0, 500.0, 1000.0, 5000.0,10000.0]
 NUM_CLASSES = len(CLASS_VALUES)
 
 def value_to_class_index(value):
@@ -196,27 +196,77 @@ def load_queries(file_name):
     print("Load {} queries done!".format(len(labels)))
     return queries, labels
 
-def load_schema(db_control: PostgreSQLController):
+def load_schema(db_control, custom_model_training=False, cache_file="/home/pilotscope/PilotScopeCore/test_example_algorithms/schema_info.pkl"):
+    """
+    加载数据库Schema信息，支持缓存机制。
+    
+    Args:
+        db_control: PostgreSQLController 实例
+        custom_model_training (bool): 
+            如果为 True (训练模式): 尝试读取缓存，如果不存在则计算并保存缓存。
+            如果为 False (非训练/测试模式): 忽略缓存，强制重新计算且不保存。
+        cache_file (str): 缓存文件路径
+    """
+    
+    # --- 1. 检查是否有缓存文件 (仅在 custom_model_training=True 时) ---
+    if custom_model_training and os.path.exists(cache_file):
+        print(f"发现 Schema 缓存文件: {cache_file}，正在加载...")
+        try:
+            with open(cache_file, 'rb') as f:
+                table_2_info = pickle.load(f)
+            print("Schema 加载完成！")
+            return table_2_info
+        except Exception as e:
+            print(f"加载 Schema 缓存失败，将重新从数据库获取。错误: {e}")
+
+    # --- 2. 如果没有缓存或不使用缓存，执行原有的计算逻辑 ---
+    if custom_model_training:
+        print("未发现缓存或加载失败，开始从数据库提取 Schema 信息...")
+    else:
+        print("非训练模式(custom_model_training=False)，跳过缓存读取，开始从数据库提取 Schema 信息...")
+
     PG_NUMERIC_TYPES = set(['SMALLINT', 'INTEGER', 'BIGINT', 'DECIMAL', 'NUMERIC', 'REAL', 'DOUBLE PRECISION', 
         'SMALLSERIAL', 'SERIAL', 'BIGSERIAL'])
     PG_TIMESTEMP_TYPES = set(['TIMESTAMP'])
+
     def get_table_info(table_name):
         res = dict()
+        # 注意：这里可能会比较耗时
         res['rows'] = db_control.get_table_row_count(table_name)
         cols = db_control.get_table_columns(table_name)
         res['columns'] = dict()
         for col in cols:
             col_info = dict()
+            # 获取 SQLAlchemy table 对象可能需要 try-except 保护，视具体实现而定
             col_info["dtype"] = str(db_control._get_sqla_table(table_name).c[col].type)
             col_info["ndv"] = db_control.get_number_of_distinct_value(table_name, col)
+            
             if col_info["dtype"] in PG_NUMERIC_TYPES or col_info["dtype"] in PG_TIMESTEMP_TYPES:
                 col_info["max"] = db_control.get_column_max(table_name, col)
                 col_info["min"] = db_control.get_column_min(table_name, col)
             res['columns'][col] = col_info
         return res
-    table_2_info={}
-    for table in db_control.get_all_table_names():
-        table_2_info[table]=get_table_info(table)
+
+    table_2_info = {}
+    all_tables = db_control.get_all_table_names()
+    
+    for i, table in enumerate(all_tables):
+        print(f"Loading Schema for table: {table} ({i + 1}/{len(all_tables)})", end='\r')
+        table_2_info[table] = get_table_info(table)
+    
+    print("\nSchema 提取完成。")
+
+    # --- 3. 计算完成后，保存结果到文件 (仅在 custom_model_training=True 时) ---
+    if not custom_model_training:
+        print("非训练模式，不保存 Schema 缓存文件。")
+    else:
+        print("正在保存 Schema 缓存...")
+        # 确保目录存在
+        os.makedirs(os.path.dirname(cache_file), exist_ok=True)
+        with open(cache_file, 'wb') as f:
+            pickle.dump(table_2_info, f)
+        print(f"Schema 结果已保存至: {cache_file}")
+
     return table_2_info
 
 # parse queries into tokens with mscn style

@@ -55,7 +55,7 @@ def load_training_sql(db):
     elif "imdb" == db:
         return ImdbDataset(DatabaseEnum.POSTGRESQL).read_train_sql()
     elif "imdbload" == db:
-        return simple_load_sql("/home/pilotscope/PilotScopeCore/queries/join-order-benchmark/")
+        return simple_load_sql("/home/pilotscope/PilotScopeCore/queries/join-order-benchmark-light/")
     elif "tpcds" == db.lower():
         return TpcdsDataset(DatabaseEnum).read_train_sql()
     else:
@@ -69,7 +69,7 @@ def load_test_sql(db):
     elif "imdb" in db:
         return ImdbDataset(DatabaseEnum.POSTGRESQL).read_test_sql()
     elif "imdbload" in db:
-        return simple_load_sql("/home/pilotscope/PilotScopeCore/queries/join-order-benchmark/")
+        return simple_load_sql("/home/pilotscope/PilotScopeCore/queries/join-order-benchmark-light/")
     elif "tpcds" in db.lower():
         return TpcdsDataset(DatabaseEnum).read_test_sql()
     else:

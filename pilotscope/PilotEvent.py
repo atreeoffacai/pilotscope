@@ -208,8 +208,6 @@ class PretrainingModelEvent(Event, ABC):
                 else:
                     train_sqls = self.sqls
                 for i, sql in enumerate(train_sqls):
-                    if i <= 70:
-                        continue
                     column_2_value_list, is_terminate = self.iterative_data_collection(db_controller, data_manager, i, sql)
                     if len(column_2_value_list) == 0:
                         print(f"skip storing data for {i}-th sql because no data collected.")

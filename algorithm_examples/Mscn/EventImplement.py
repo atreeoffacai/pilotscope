@@ -1,6 +1,7 @@
 from pandas import DataFrame
 from datetime import datetime
 import json
+import numpy as np
 
 from algorithm_examples.Mscn.source.mscn_model import MscnModel
 from algorithm_examples.Mscn.source.mscn_model import CLASS_VALUES
@@ -53,13 +54,11 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
                 print(f"skip a subquery because of execution error.")
                 continue
             else:
-                print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, continue data for subquery. {sub_sql_i} / {total_subqueries}, current sql index: {i}")
+                print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, continue data for subquery. {sub_sql_i} / {total_subqueries}, current sql index: {i}", end="\r")
                 config_data = {
                     "start_sql_idx": i,
                     "start_subsql_idx": sub_sql_i
                 }
-                with open(self.config.idx_config_file_path, 'w', encoding='utf-8') as f:
-                    json.dump(config_data, f, ensure_ascii=False, indent=4)
             if (not data.records is None):
                 trueCard = float(data.records.values[0][0]) + 1
                 q_errors = [max(v * estCard / trueCard, trueCard / (v * estCard)) for v in CLASS_VALUES]
@@ -78,6 +77,8 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
                 table = self.data_saving_table # 这个table是用来保存我们之前收集的数据的，下面我们要把我们的数据存在 table 中
                 train_data_manager.save_data_batch(table, column_2_value_list)
                 column_2_value_list = []
+                with open(self.config.idx_config_file_path, 'w', encoding='utf-8') as f:
+                    json.dump(config_data, f, ensure_ascii=False, indent=4)
                 print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, subquery results have been persisted.")
         return column_2_value_list, True
 
@@ -86,7 +87,7 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
         print("start to train model in {}".format(MscnPretrainingModelEvent))
         if not self.training_data_file is None:
             tokens, labels = load_tokens(self.training_data_file, self.training_data_file + ".token")
-            schema = load_schema(self.pilot_data_interactor.db_controller)
+            schema = load_schema(self.pilot_data_interactor.db_controller, custom_model_training=True)
             model = MscnModel()
             model.fit(tokens, labels + 1, schema)
         else:
@@ -97,9 +98,23 @@ class MscnPretrainingModelEvent(PretrainingModelEvent):
             print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, queries parsing...")
             tables, joins, predicates = parse_queries(data["query"].values, is_test=False) # 获取某一列数据
             print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, queries parse finished. schema loading...")
-            schema = load_schema(self.pilot_data_interactor.db_controller)
+            schema = load_schema(self.pilot_data_interactor.db_controller, custom_model_training=True)
             print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, schema loading finished. model initializing...")
             model = MscnModel()
             print(f"time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}, model initializing finished. model fitting...")
-            model.fit((tables, joins, predicates), data["mscn_predefine_sf"].values, schema, num_epochs = self.num_epoch)
+            # lables 应该是一个 <class 'numpy.ndarray'>
+            labels = []
+            cards = data["card"].values
+            estCards = data["estCard"].values
+            assert len(cards) == len(estCards)
+            for i in range(len(cards)):
+                trueCard = float(cards[i])
+                estCard = float(estCards[i])
+                q_errors = [max(v * estCard / trueCard, trueCard / (v * estCard)) for v in CLASS_VALUES]
+                best_idx = q_errors.index(min(q_errors))
+                scale_factor = CLASS_VALUES[best_idx]
+                labels.append(scale_factor)
+            labels = np.array(labels)
+            
+            model.fit((tables, joins, predicates), labels, schema, num_epochs = self.num_epoch)
         return model

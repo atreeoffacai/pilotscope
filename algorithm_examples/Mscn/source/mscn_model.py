@@ -156,7 +156,7 @@ class MscnModel:
         self._net.train()
         start_time = time.time()
 
-        for epoch in range(num_epochs):
+        for epoch in range(700):
             total_loss = 0.0
             for batch in train_loader:
                 samples, predicates, joins, class_idx_labels, sample_masks, predicate_masks, join_masks = batch
@@ -181,6 +181,9 @@ class MscnModel:
             print(f"Epoch {epoch}, loss: {avg_loss:.4f}")
 
         print(f"Training finished. Time: {time.time() - start_time:.2f}s, batch size: {batch_size}")
+        print("Saving model...", end="\r")
+        self.save("/home/pilotscope/PilotScopeCore/algorithm_examples/ExampleData/Mscn/Model")
+        print("Saving model finished.")
 
     def predict(self, queries, batch_size=256):
             """

@@ -40,7 +40,7 @@ class MscnTest(unittest.TestCase):
         # 设置单次请求（如训练或推理）的最大超时时间（单位：毫秒）
         self.config.once_request_timeout = 300000  # 5 分钟
         # 设置是否需要重新收集训练数据
-        self.config.need_collect_training_data = False
+        self.config.need_collect_training_data = True
         # 指定当前测试的算法名称为 "mscn"
         self.algo = "mscn"
         # 定义配置文件路径 (你可以改成绝对路径，例如 "/home/pilotscope/idx_config.json")

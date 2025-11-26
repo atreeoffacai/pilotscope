@@ -21,7 +21,7 @@ def train_and_predict(train_query_path, train_token_path, test_path, schema_path
     # Load training queries, labels and schema
     tokens, labels = load_tokens(train_query_path, train_token_path)
     db_control : PostgreSQLController = DBControllerFactory.get_db_controller(PostgreSQLConfig())
-    schema = load_schema(db_control)
+    schema = load_schema(db_control, custom_model_training=False)
     model = MscnModel()
     tables, joins, predicates = tokens
     tokens = (tables[:num_train], joins[:num_train], predicates[:num_train])
